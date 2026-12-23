@@ -1,0 +1,7 @@
+openwrt-be7000/
+output/
+*.bin
+*.ubi
+*.tar.gz
+.DS_Store
+Thumbs.db
