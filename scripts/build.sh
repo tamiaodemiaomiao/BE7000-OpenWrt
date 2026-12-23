@@ -6,8 +6,13 @@ OPENWRT_DIR="${OPENWRT_DIR:-$REPO_ROOT/openwrt-be7000}"
 UPSTREAM_REPO="https://github.com/Quarx2k/OpenWRT-BE7000.git"
 UPSTREAM_BRANCH="be7000-snapshot"
 
-# 净化 WSL2 下可能混入的含空格 Windows PATH，保留标准 Linux 路径
-export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# 净化 WSL2 下可能混入的含空格 Windows PATH，同时保留 Zig、Cargo 以及 OpenWrt 编出的 Go
+GO_BIN_DIR=""
+if [ -d "$OPENWRT_DIR/staging_dir/hostpkg" ]; then
+  GO_FOUND=$(find "$OPENWRT_DIR/staging_dir/hostpkg" -name go -type f -executable 2>/dev/null | head -n1 || true)
+  [ -n "$GO_FOUND" ] && GO_BIN_DIR="$(dirname "$GO_FOUND")"
+fi
+export PATH="${GO_BIN_DIR:+$GO_BIN_DIR:}$HOME/.local/zig:$HOME/.cargo/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 if [ ! -d "$OPENWRT_DIR/.git" ]; then
   echo ">>> 克隆上游 Quarx2k/OpenWRT-BE7000 ($UPSTREAM_BRANCH)..."
@@ -17,14 +22,18 @@ fi
 echo ">>> 应用 80MB 单分区 + uboot2.0 补丁..."
 bash "$REPO_ROOT/scripts/apply-80m-patch.sh" "$OPENWRT_DIR"
 
+echo ">>> 接入 DAE Universe 与 Vantage 第三方插件源..."
+bash "$REPO_ROOT/scripts/setup-extra-feeds.sh" "$OPENWRT_DIR"
+
 cd "$OPENWRT_DIR"
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
-# 应用自定义文件（如有）
+# 应用自定义文件（默认 Vantage 主题 + 默认简体中文）
 if [ -d "$REPO_ROOT/files" ]; then
   rm -rf "$OPENWRT_DIR/files"
   cp -a "$REPO_ROOT/files" "$OPENWRT_DIR/files"
+  chmod +x "$OPENWRT_DIR/files/etc/uci-defaults/"* 2>/dev/null || true
 fi
 
 # 合并基础 config.be7000-nand 与本分支 seed.config
@@ -35,6 +44,15 @@ make defconfig
 
 echo ">>> 预下载源码包..."
 make download -j8
+
+# 首次编译时先编出 OpenWrt 自带新版 Go（供 dae/build_dae_core.sh 使用）
+if ! command -v go >/dev/null 2>&1; then
+  echo ">>> 宿主机未检测到 go，先编译 OpenWrt hostpkg golang..."
+  make package/feeds/packages/golang/host/compile -j"$(nproc)"
+  GO_FOUND=$(find "$OPENWRT_DIR/staging_dir/hostpkg" -name go -type f -executable 2>/dev/null | head -n1)
+  export PATH="$(dirname "$GO_FOUND"):$PATH"
+fi
+echo "使用 Go 版本: $(go version)"
 
 echo ">>> 开始编译..."
 make -j"$(nproc)"
